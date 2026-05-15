@@ -1,13 +1,13 @@
-import { exec, execLines } from './exec.js';
+import { execGit, execGitLines } from './exec.js';
 
 export function getStagedFiles(): string[] {
-  return execLines('git diff --staged --name-only');
+  return execGitLines(['diff', '--staged', '--name-only']);
 }
 
 export function getUnstagedFiles(): string[] {
-  return execLines('git diff --name-only');
+  return execGitLines(['diff', '--name-only']);
 }
 
 export function isDirty(): boolean {
-  return exec('git status --porcelain').length > 0;
+  return execGit(['status', '--porcelain']).length > 0;
 }

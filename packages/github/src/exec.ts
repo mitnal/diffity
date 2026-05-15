@@ -1,15 +1,19 @@
-import { execSync } from 'node:child_process';
+import { execFileSync, type StdioOptions } from 'node:child_process';
 
-export function exec(cmd: string): string {
-  return execSync(cmd, {
+const STDIO: StdioOptions = ['pipe', 'pipe', 'pipe'];
+const MAX_BUFFER = 10 * 1024 * 1024;
+
+export function runFile(cmd: string, args: string[]): string {
+  return execFileSync(cmd, args, {
     encoding: 'utf-8',
-    stdio: ['pipe', 'pipe', 'pipe'],
+    stdio: STDIO,
+    maxBuffer: MAX_BUFFER,
   }).trim();
 }
 
-export function execJson<T>(cmd: string): T | null {
+export function runFileJson<T>(cmd: string, args: string[]): T | null {
   try {
-    const raw = exec(cmd);
+    const raw = runFile(cmd, args);
     if (!raw) {
       return null;
     }
@@ -19,11 +23,20 @@ export function execJson<T>(cmd: string): T | null {
   }
 }
 
-export function execSilent(cmd: string): boolean {
+export function runFileSilent(cmd: string, args: string[]): boolean {
   try {
-    execSync(cmd, { stdio: 'pipe' });
+    execFileSync(cmd, args, { stdio: 'pipe' });
     return true;
   } catch {
     return false;
   }
+}
+
+export function runFileWithStdin(cmd: string, args: string[], input: string): string {
+  return execFileSync(cmd, args, {
+    encoding: 'utf-8',
+    stdio: STDIO,
+    input,
+    maxBuffer: MAX_BUFFER,
+  });
 }

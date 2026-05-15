@@ -1,4 +1,4 @@
-import { exec } from './exec.js';
+import { execGit } from './exec.js';
 import type { Commit } from './types.js';
 
 interface CommitQuery {
@@ -8,14 +8,21 @@ interface CommitQuery {
 }
 
 export function getRecentCommits(query: CommitQuery): Commit[] {
-  const { count, skip = 0, search } = query;
+  const count = Number.isInteger(query.count) && query.count > 0 ? query.count : 10;
+  const skip = Number.isInteger(query.skip) && query.skip! >= 0 ? query.skip! : 0;
+  const search = query.search;
 
-  const args = [`-n ${count}`, `--skip=${skip}`, '--format="%H|%h|%s|%cr"'];
+  const args = [
+    'log',
+    `-n${count}`,
+    `--skip=${skip}`,
+    '--format=%H|%h|%s|%cr',
+  ];
   if (search) {
     args.push(`--grep=${search}`, '-i');
   }
 
-  const output = exec(`git log ${args.join(' ')}`);
+  const output = execGit(args);
 
   if (!output) {
     return [];

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { resolve, sep } from 'node:path';
 
 export interface TreeEntry {
   type: 'blob' | 'tree';
@@ -84,17 +84,24 @@ export function getTreeFingerprint(): string {
   return `${tracked.length}:${statOutput}`;
 }
 
-export function getWorkingTreeFileContent(filePath: string): string {
+function resolveInsideRepo(filePath: string): { root: string; fullPath: string } {
   const root = execFileSync('git', ['rev-parse', '--show-toplevel'], {
     encoding: 'utf-8',
   }).trim();
-  return readFileSync(join(root, filePath), 'utf-8');
+  const fullPath = resolve(root, filePath);
+  const rootWithSep = root.endsWith(sep) ? root : root + sep;
+  if (fullPath !== root && !fullPath.startsWith(rootWithSep)) {
+    throw new Error(`Path escapes repository root: ${filePath}`);
+  }
+  return { root, fullPath };
+}
+
+export function getWorkingTreeFileContent(filePath: string): string {
+  const { fullPath } = resolveInsideRepo(filePath);
+  return readFileSync(fullPath, 'utf-8');
 }
 
 export function getWorkingTreeRawFile(filePath: string): { data: Buffer; fullPath: string } {
-  const root = execFileSync('git', ['rev-parse', '--show-toplevel'], {
-    encoding: 'utf-8',
-  }).trim();
-  const fullPath = join(root, filePath);
+  const { fullPath } = resolveInsideRepo(filePath);
   return { data: readFileSync(fullPath), fullPath };
 }

@@ -1,9 +1,9 @@
-import { exec, execSilent } from './exec.js';
+import { runFile, runFileSilent } from './exec.js';
 import type { GitHubRemote, GitHubDetails } from './types.js';
 
 export function getRemote(): { owner: string; repo: string } | null {
   try {
-    const url = exec('git remote get-url origin');
+    const url = runFile('git', ['remote', 'get-url', 'origin']);
     const match = url.match(/github\.com[:/]([^/]+)\/([^/.]+)/);
     if (match) {
       return { owner: match[1], repo: match[2] };
@@ -15,11 +15,11 @@ export function getRemote(): { owner: string; repo: string } | null {
 }
 
 export function isCliInstalled(): boolean {
-  return execSilent('gh --version');
+  return runFileSilent('gh', ['--version']);
 }
 
 export function isAuthenticated(): boolean {
-  return execSilent('gh auth status');
+  return runFileSilent('gh', ['auth', 'status']);
 }
 
 export function detectRemote(): GitHubRemote | null {
@@ -62,7 +62,12 @@ interface PrData {
 
 function getPr(): PrData | null {
   try {
-    const json = exec('gh pr view --json number,title,url,headRefOid,createdAt');
+    const json = runFile('gh', [
+      'pr',
+      'view',
+      '--json',
+      'number,title,url,headRefOid,createdAt',
+    ]);
     const data = JSON.parse(json);
     if (data.number && data.url && data.headRefOid) {
       return {
@@ -79,11 +84,25 @@ function getPr(): PrData | null {
   }
 }
 
+function assertSafeOwnerRepo(owner: string, repo: string): void {
+  const safe = /^[A-Za-z0-9_.-]+$/;
+  if (!safe.test(owner) || !safe.test(repo)) {
+    throw new Error(`Unsafe owner/repo: ${owner}/${repo}`);
+  }
+}
+
 function getReviewCommentCount(owner: string, repo: string, prNumber: number): number {
   try {
-    const raw = exec(
-      `gh api repos/${owner}/${repo}/pulls/${prNumber}/comments --jq 'length'`,
-    );
+    assertSafeOwnerRepo(owner, repo);
+    if (!Number.isInteger(prNumber)) {
+      return 0;
+    }
+    const raw = runFile('gh', [
+      'api',
+      `repos/${owner}/${repo}/pulls/${prNumber}/comments`,
+      '--jq',
+      'length',
+    ]);
     return parseInt(raw, 10) || 0;
   } catch {
     return 0;

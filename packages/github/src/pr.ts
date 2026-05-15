@@ -1,12 +1,29 @@
-import { execSync } from 'node:child_process';
-import { exec } from './exec.js';
+import { runFile, runFileWithStdin } from './exec.js';
 import type { PrComment, PushResult, PulledThread } from './types.js';
+
+function assertSafeOwnerRepo(owner: string, repo: string): void {
+  const safe = /^[A-Za-z0-9_.-]+$/;
+  if (!safe.test(owner) || !safe.test(repo)) {
+    throw new Error(`Unsafe owner/repo: ${owner}/${repo}`);
+  }
+}
+
+function assertPrNumber(prNumber: number): void {
+  if (!Number.isInteger(prNumber) || prNumber <= 0) {
+    throw new Error(`Invalid PR number: ${prNumber}`);
+  }
+}
 
 export function getFiles(owner: string, repo: string, prNumber: number): Set<string> {
   try {
-    const raw = exec(
-      `gh api repos/${owner}/${repo}/pulls/${prNumber}/files --jq '.[].filename'`,
-    );
+    assertSafeOwnerRepo(owner, repo);
+    assertPrNumber(prNumber);
+    const raw = runFile('gh', [
+      'api',
+      `repos/${owner}/${repo}/pulls/${prNumber}/files`,
+      '--jq',
+      '.[].filename',
+    ]);
     return new Set(raw.split('\n').filter(Boolean));
   } catch {
     return new Set();
@@ -22,10 +39,13 @@ interface ExistingComment {
 
 export function getComments(owner: string, repo: string, prNumber: number): ExistingComment[] {
   try {
-    const json = execSync(
-      `gh api repos/${owner}/${repo}/pulls/${prNumber}/comments --paginate`,
-      { encoding: 'utf-8', stdio: 'pipe', maxBuffer: 10 * 1024 * 1024 },
-    ).trim();
+    assertSafeOwnerRepo(owner, repo);
+    assertPrNumber(prNumber);
+    const json = runFile('gh', [
+      'api',
+      `repos/${owner}/${repo}/pulls/${prNumber}/comments`,
+      '--paginate',
+    ]);
     if (!json) {
       return [];
     }
@@ -62,10 +82,13 @@ interface GitHubCommentRaw {
 
 export function pullComments(owner: string, repo: string, prNumber: number): PulledThread[] {
   try {
-    const json = execSync(
-      `gh api repos/${owner}/${repo}/pulls/${prNumber}/comments --paginate`,
-      { encoding: 'utf-8', stdio: 'pipe', maxBuffer: 10 * 1024 * 1024 },
-    ).trim();
+    assertSafeOwnerRepo(owner, repo);
+    assertPrNumber(prNumber);
+    const json = runFile('gh', [
+      'api',
+      `repos/${owner}/${repo}/pulls/${prNumber}/comments`,
+      '--paginate',
+    ]);
     if (!json) {
       return [];
     }
@@ -121,6 +144,9 @@ export function pushComments(
   headSha: string,
   comments: PrComment[],
 ): PushResult {
+  assertSafeOwnerRepo(owner, repo);
+  assertPrNumber(prNumber);
+
   const prFiles = getFiles(owner, repo, prNumber);
   const existing = getComments(owner, repo, prNumber);
 
@@ -153,13 +179,17 @@ export function pushComments(
         payload.start_line = comment.startLine;
         payload.start_side = comment.side;
       }
-      execSync(
-        `gh api repos/${owner}/${repo}/pulls/${prNumber}/comments --method POST --input -`,
-        {
-          input: JSON.stringify(payload),
-          encoding: 'utf-8',
-          stdio: 'pipe',
-        },
+      runFileWithStdin(
+        'gh',
+        [
+          'api',
+          `repos/${owner}/${repo}/pulls/${prNumber}/comments`,
+          '--method',
+          'POST',
+          '--input',
+          '-',
+        ],
+        JSON.stringify(payload),
       );
       pushed++;
     } catch (err) {
