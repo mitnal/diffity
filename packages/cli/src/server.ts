@@ -3,10 +3,10 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from 'node:http';
-import { createHash } from 'node:crypto';
-import { execSync, execFile } from 'node:child_process';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { execFile, execFileSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
-import { join, extname } from 'node:path';
+import { join, extname, resolve as resolvePath, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
 import { parseDiff, type ParsedDiff } from '@diffity/parser';
@@ -119,6 +119,53 @@ interface ServerResult {
   close: () => void;
 }
 
+const LOOPBACK_HOST = '127.0.0.1';
+const TOKEN_COOKIE = 'diffity_token';
+const STATE_CHANGING_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
+
+function parseCookies(header: string | undefined): Record<string, string> {
+  if (!header) return {};
+  const out: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const k = part.slice(0, eq).trim();
+    const v = part.slice(eq + 1).trim();
+    if (k) out[k] = v;
+  }
+  return out;
+}
+
+function isLoopbackHost(host: string | undefined, expectedPort: number): boolean {
+  if (!host) return false;
+  // Strip optional brackets for IPv6
+  const m = host.match(/^(?:\[([^\]]+)\]|([^:]+))(?::(\d+))?$/);
+  if (!m) return false;
+  const hostname = m[1] || m[2];
+  const port = m[3] ? parseInt(m[3], 10) : null;
+  if (port !== null && port !== expectedPort) return false;
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+}
+
+function isLoopbackOrigin(origin: string | undefined): boolean {
+  if (!origin) return true; // many same-origin requests omit Origin
+  try {
+    const u = new URL(origin);
+    return u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '::1';
+  } catch {
+    return false;
+  }
+}
+
+function tokensMatch(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  try {
+    return timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  } catch {
+    return false;
+  }
+}
+
 export function startServer(options: ServerOptions): Promise<ServerResult> {
   const {
     port,
@@ -162,29 +209,70 @@ export function startServer(options: ServerOptions): Promise<ServerResult> {
 
   let editorAvailable: 'vscode' | null = null;
   try {
-    execSync('which code', { stdio: 'pipe' });
+    execFileSync('which', ['code'], { stdio: 'pipe' });
     editorAvailable = 'vscode';
   } catch {
     // VS Code CLI not found
   }
 
+  // Per-instance auth token. Set as a SameSite=Strict cookie on the first GET
+  // and required on state-changing requests. Defense-in-depth on top of
+  // loopback bind + Host header check.
+  const authToken = randomBytes(32).toString('hex');
+  let listeningPort = port;
+
   const server = createServer(
     async (req: IncomingMessage, res: ServerResponse) => {
       try {
-        const url = new URL(req.url || '/', `http://localhost:${port}`);
+        const url = new URL(req.url || '/', `http://127.0.0.1:${listeningPort}`);
         const pathname = url.pathname;
 
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader(
-          'Access-Control-Allow-Methods',
-          'GET, POST, PATCH, DELETE, OPTIONS',
-        );
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+        // 1) Host header check — defeats DNS rebinding attacks.
+        if (!isLoopbackHost(req.headers.host, listeningPort)) {
+          sendError(res, 403, 'Forbidden host');
+          return;
+        }
+
+        // 2) Origin check — for cross-origin requests, only allow loopback.
+        const origin = req.headers.origin;
+        if (!isLoopbackOrigin(origin)) {
+          sendError(res, 403, 'Forbidden origin');
+          return;
+        }
+
+        // 3) Narrow CORS: echo only loopback origins, never wildcard.
+        if (origin) {
+          res.setHeader('Access-Control-Allow-Origin', origin);
+          res.setHeader('Vary', 'Origin');
+          res.setHeader('Access-Control-Allow-Credentials', 'true');
+          res.setHeader(
+            'Access-Control-Allow-Methods',
+            'GET, POST, PATCH, DELETE, OPTIONS',
+          );
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+        }
 
         if (req.method === 'OPTIONS') {
           res.writeHead(204);
           res.end();
           return;
+        }
+
+        // 4) Token cookie: set on every GET so the page picks it up,
+        //    required on state-changing methods.
+        const cookies = parseCookies(req.headers.cookie);
+        if (req.method === 'GET') {
+          res.setHeader(
+            'Set-Cookie',
+            `${TOKEN_COOKIE}=${authToken}; Path=/; SameSite=Strict; Max-Age=86400`,
+          );
+        }
+        if (STATE_CHANGING_METHODS.has(req.method || '')) {
+          const presented = cookies[TOKEN_COOKIE] || '';
+          if (!presented || !tokensMatch(presented, authToken)) {
+            sendError(res, 403, 'Missing or invalid token');
+            return;
+          }
         }
 
         if (pathname === '/api/revert-file' && req.method === 'POST') {
@@ -232,8 +320,18 @@ export function startServer(options: ServerOptions): Promise<ServerResult> {
               return;
             }
             const repoRoot = getRepoInfo().root;
-            const fullPath = filePath ? join(repoRoot, filePath) : repoRoot;
-            const gotoArg = line ? `${fullPath}:${line}` : fullPath;
+            let fullPath = repoRoot;
+            if (filePath) {
+              const candidate = resolvePath(repoRoot, filePath);
+              const rootWithSep = repoRoot.endsWith(sep) ? repoRoot : repoRoot + sep;
+              if (candidate !== repoRoot && !candidate.startsWith(rootWithSep)) {
+                sendError(res, 400, 'Path escapes repository root');
+                return;
+              }
+              fullPath = candidate;
+            }
+            const safeLine = Number.isInteger(line) && line > 0 ? line : null;
+            const gotoArg = safeLine ? `${fullPath}:${safeLine}` : fullPath;
             execFile('code', [repoRoot, '--goto', gotoArg], { timeout: 5000 }, () => {});
             sendJson(res, { ok: true });
           } catch (err) {
@@ -594,7 +692,7 @@ export function startServer(options: ServerOptions): Promise<ServerResult> {
         retries++;
         server.close();
         currentPort++;
-        setTimeout(() => server.listen(currentPort), 200);
+        setTimeout(() => server.listen(currentPort, LOOPBACK_HOST), 200);
       } else if (err.code === 'EADDRINUSE' && portIsExplicit) {
         reject(new Error(`Port ${port} is already in use`));
       } else {
@@ -606,6 +704,7 @@ export function startServer(options: ServerOptions): Promise<ServerResult> {
     server.on('listening', () => {
       const addr = server.address();
       if (addr && typeof addr !== 'string') {
+        listeningPort = addr.port;
         if (effectiveRef) {
           findOrCreateSession(effectiveRef);
         }
@@ -626,6 +725,6 @@ export function startServer(options: ServerOptions): Promise<ServerResult> {
       }
     });
 
-    server.listen(currentPort);
+    server.listen(currentPort, LOOPBACK_HOST);
   });
 }

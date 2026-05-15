@@ -42,7 +42,7 @@ export function registerTreeCommand(program: Command, version: string) {
             urlParams.set('theme', 'dark');
           }
           const qs = urlParams.toString();
-          const url = `http://localhost:${existing.port}/tree${qs ? `?${qs}` : ''}`;
+          const url = `http://127.0.0.1:${existing.port}/tree${qs ? `?${qs}` : ''}`;
 
           if (!opts.quiet) {
             console.log('');
@@ -79,7 +79,7 @@ export function registerTreeCommand(program: Command, version: string) {
           urlParams.set('theme', 'dark');
         }
         const qs = urlParams.toString();
-        const url = `http://localhost:${actualPort}/tree${qs ? `?${qs}` : ''}`;
+        const url = `http://127.0.0.1:${actualPort}/tree${qs ? `?${qs}` : ''}`;
 
         if (!opts.quiet) {
           console.log('');

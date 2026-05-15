@@ -144,7 +144,7 @@ export function findInstanceForRepo(repoHash: string): RegistryEntry | null {
 
 export function checkInstanceHealth(port: number): Promise<boolean> {
   return new Promise((resolve) => {
-    const req = get(`http://localhost:${port}/api/info`, (res) => {
+    const req = get(`http://127.0.0.1:${port}/api/info`, (res) => {
       res.resume();
       resolve(res.statusCode === 200);
     });

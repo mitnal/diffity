@@ -251,7 +251,7 @@ range syntax (main..feature, main...feature) also work.`)
         if (opts.unified) {
           urlParams.set('view', 'unified');
         }
-        const url = `http://localhost:${existing.port}/diff?${urlParams.toString()}`;
+        const url = `http://127.0.0.1:${existing.port}/diff?${urlParams.toString()}`;
 
         if (!opts.quiet) {
           console.log('');
@@ -289,7 +289,7 @@ range syntax (main..feature, main...feature) also work.`)
       if (opts.unified) {
         urlParams.set('view', 'unified');
       }
-      const url = `http://localhost:${actualPort}/diff?${urlParams.toString()}`;
+      const url = `http://127.0.0.1:${actualPort}/diff?${urlParams.toString()}`;
 
       if (!opts.quiet) {
         console.log('');
