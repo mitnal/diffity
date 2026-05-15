@@ -2,7 +2,7 @@
 
 import { execSync } from 'child_process';
 import { dirname, resolve, join } from 'path';
-import { rmSync } from 'fs';
+import { existsSync, readdirSync, rmSync } from 'fs';
 import { fileURLToPath } from 'url';
 import concurrently from 'concurrently';
 
@@ -12,15 +12,26 @@ const rootDir = resolve(__dirname, '..');
 execSync('tsx scripts/link-dev.ts && npm run build:skills', {
   cwd: rootDir,
   stdio: 'inherit',
+  env: { ...process.env, DIFFITY_LINK_DEV_SKILLS: '1' },
 });
 
 const homeDir = process.env.HOME || process.env.USERPROFILE || '';
 const globalClaudeSkillsDir = join(homeDir, '.claude', 'skills');
+const DEV_PREFIX = 'diffity-dev-';
 
 function cleanupDevSkills() {
+  // Only remove diffity-dev-* directories. Previously this wiped the whole
+  // ~/.claude/skills/ directory, deleting unrelated user-installed skills.
+  if (!existsSync(globalClaudeSkillsDir)) return;
   try {
-    rmSync(globalClaudeSkillsDir, { recursive: true, force: true });
-    console.log('Cleaned up dev skills');
+    let removed = 0;
+    for (const entry of readdirSync(globalClaudeSkillsDir, { withFileTypes: true })) {
+      if (entry.isDirectory() && entry.name.startsWith(DEV_PREFIX)) {
+        rmSync(join(globalClaudeSkillsDir, entry.name), { recursive: true, force: true });
+        removed++;
+      }
+    }
+    if (removed > 0) console.log(`Cleaned up ${removed} dev skill(s)`);
   } catch {}
 }
 

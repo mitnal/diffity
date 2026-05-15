@@ -37,18 +37,13 @@ const pathIncludes = process.env.PATH?.includes(binDir);
 console.log(`Created diffity-dev (auto-restarts on changes)`);
 if (!pathIncludes) {
   const profileName = process.env.SHELL?.includes('zsh') ? '.zshrc' : '.bashrc';
-  const profilePath = resolve(process.env.HOME || '~', profileName);
   const exportLine = `export PATH="${binDir}:$PATH"`;
 
-  if (existsSync(profilePath)) {
-    const content = readFileSync(profilePath, 'utf-8');
-    if (!content.includes(binDir)) {
-      writeFileSync(profilePath, content + `\n# diffity dev CLI\n${exportLine}\n`);
-      console.log(`\nAdded .bin to PATH in ~/${profileName}`);
-      console.log(`Run: source ~/${profileName}`);
-    }
-  } else {
-    console.log(`\nAdd this to your shell profile:`);
-    console.log(`  ${exportLine}`);
-  }
+  // Previously this silently appended to the user's shell profile.
+  // Now we just print the line and let the user opt in.
+  console.log(`\n.bin/ is not on your PATH. To use the diffity-dev command, add this`);
+  console.log(`line to ~/${profileName} (or your shell's equivalent):`);
+  console.log(`\n  ${exportLine}\n`);
+  console.log(`Then run:  source ~/${profileName}`);
+  console.log(`Or invoke directly:  ${linkPath} [args]`);
 }
